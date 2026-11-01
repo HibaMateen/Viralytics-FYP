@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import pg from 'pg';
+import pool from './db.js';
 
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
-await client.connect();
+const client = await pool.connect();
 
 await client.query(`
   CREATE TABLE IF NOT EXISTS public.schema_migrations (
@@ -29,4 +28,6 @@ for (const f of files) {
     process.exit(1);
   }
 }
-await client.end();
+
+client.release();
+await pool.end();
