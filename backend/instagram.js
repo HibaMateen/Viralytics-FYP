@@ -21,3 +21,26 @@ export async function fetchProfileToRaw(userId) {
   );
   return ins.rows[0];
 }
+export async function stagePending() {
+  const r = await pool.query(`
+    INSERT INTO staging.profiles
+      (snapshot_id, user_id, ig_user_id, username, display_name, account_type,
+       profile_picture_url, followers_count, follows_count, media_count, snapshot_at)
+    SELECT
+      s.id,
+      s.user_id,
+      COALESCE(s.payload->>'user_id', s.payload->>'id'),
+      btrim(s.payload->>'username'),
+      NULLIF(btrim(s.payload->>'name'), ''),
+      s.payload->>'account_type',
+      s.payload->>'profile_picture_url',
+      (s.payload->>'followers_count')::int,
+      (s.payload->>'follows_count')::int,
+      (s.payload->>'media_count')::int,
+      s.fetched_at
+    FROM raw.ig_profile_snapshots s
+    WHERE s.payload->>'username' IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM staging.profiles p WHERE p.snapshot_id = s.id)
+    RETURNING snapshot_id`);
+  return r.rowCount;
+}

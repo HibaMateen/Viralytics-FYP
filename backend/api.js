@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import pool from './db.js';
-import { fetchProfileToRaw } from './instagram.js';
+import { fetchProfileToRaw, stagePending } from './instagram.js';
 
 const r = Router();
 
@@ -21,7 +21,9 @@ r.use(async (req, res, next) => {
 
 r.post('/sync', async (req, res) => {
   try {
-    res.json({ ok: true, snapshot: await fetchProfileToRaw(req.userId) });
+    const snapshot = await fetchProfileToRaw(req.userId);
+    const staged = await stagePending();
+    res.json({ ok: true, snapshot, staged });
   } catch (e) {
     console.error(e);
     res.status(500).json({ ok: false, error: e.message });
