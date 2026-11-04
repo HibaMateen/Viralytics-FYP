@@ -29,5 +29,21 @@ r.post('/sync', async (req, res) => {
     res.status(500).json({ ok: false, error: e.message });
   }
 });
+r.get('/profile', async (req, res) => {
+  try {
+    const p = await pool.query(
+      `SELECT username, followers_count, follows_count, media_count, snapshot_at
+       FROM staging.profiles
+       WHERE user_id = $1
+       ORDER BY snapshot_at DESC, id DESC
+       LIMIT 1`,
+      [req.userId]
+    );
+    if (!p.rowCount) return res.status(404).json({ error: 'no data yet, press Sync' });
+    res.json(p.rows[0]);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 export default r;
