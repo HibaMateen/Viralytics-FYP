@@ -2,10 +2,12 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import pool from './db.js';
 import authRouter from './auth.js';
+import apiRouter from './api.js';   
 
 const app = express();
 app.use(cookieParser());
 app.use('/auth', authRouter);
+app.use('/api', apiRouter);  
 
 app.get('/health', async (req, res) => {
   try {
@@ -20,3 +22,4 @@ app.get('/health', async (req, res) => {
 
 const port = process.env.PORT || 5000;
 app.listen(port, () => console.log('server on', port));
+
