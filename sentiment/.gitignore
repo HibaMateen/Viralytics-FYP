@@ -1,0 +1,4 @@
+# data/ and model/ are big, generated files - never commit them.
+data/*.csv
+model/
+__pycache__/

@@ -8,13 +8,13 @@ const { IG_APP_ID, IG_APP_SECRET, IG_REDIRECT_URI } = process.env;
 
 r.get('/login', (req, res) => {
   const state = crypto.randomBytes(16).toString('hex');
-  res.cookie('oauth_state', state, { httpOnly: true, sameSite: 'lax', maxAge: 10 * 60 * 1000 });
+  res.cookie('oauth_state', state, { httpOnly: true, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
   const url = new URL('https://www.instagram.com/oauth/authorize');
   url.search = new URLSearchParams({
     client_id: IG_APP_ID,
     redirect_uri: IG_REDIRECT_URI,
     response_type: 'code',
-    scope: 'instagram_business_basic,instagram_business_manage_insights',
+    scope: 'instagram_business_basic,instagram_business_manage_insights,instagram_business_content_publish',
     state,
   });
   res.redirect(url.toString());
@@ -25,7 +25,7 @@ r.get('/callback', async (req, res) => {
     const { code, state, error } = req.query;
     if (error) return res.status(400).send('Login cancelled: ' + error);
     if (!code || !state || state !== req.cookies.oauth_state) {
-      return res.status(400).send('Invalid state');
+      return res.status(400).send(`Invalid state | url_state=${state} | cookie_state=${req.cookies.oauth_state || 'MISSING'}`);
     }
     res.clearCookie('oauth_state');
 

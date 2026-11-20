@@ -1,4 +1,6 @@
+//filesystem
 import fs from 'node:fs';
+//properly manage file and folder
 import path from 'node:path';
 import pool from './db.js';
 
@@ -11,6 +13,7 @@ await client.query(`
   )`);
 
 const dir = path.join(import.meta.dirname, 'migrations');
+//folder ki respective files return karta hai 
 const files = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort();
 
 for (const f of files) {
