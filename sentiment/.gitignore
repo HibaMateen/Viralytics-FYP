@@ -1,4 +1,16 @@
-# data/ and model/ are big, generated files - never commit them.
+# Large generated files
 data/*.csv
 model/
+
+# Python cache
 __pycache__/
+*.pyc
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Virtual environments
+venv/
+.venv/
