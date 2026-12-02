@@ -1,8 +1,10 @@
 // Provider-neutral storage: provider badalna ho to sirf ye file badalti hai.
 // Composer ko sirf uploadVideo() se matlab hai, andar wale provider se nahi.
 const PROVIDER = 'cloudinary'
-const CLOUDINARY_CLOUD_NAME = 'keiflrz6'
-const CLOUDINARY_UPLOAD_PRESET = 'viralytics_unsigned'
+const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || (import.meta.env.DEV ? 'keiflrz6' : '')
+const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || (import.meta.env.DEV ? 'viralytics_unsigned' : '')
+
+export const canUploadVideo = Boolean(CLOUDINARY_CLOUD_NAME && CLOUDINARY_UPLOAD_PRESET)
 
 export async function uploadVideo(file, onProgress) {
   if (PROVIDER === 'cloudinary') return uploadToCloudinary(file, onProgress)

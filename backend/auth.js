@@ -1,3 +1,4 @@
+import { startSession, endSession } from './session.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import pool from './db.js';
@@ -6,15 +7,20 @@ import { encrypt } from './crypto.js';
 const r = Router();
 const { IG_APP_ID, IG_APP_SECRET, IG_REDIRECT_URI } = process.env;
 
+const frontend = process.env.FRONTEND_URL || 'http://localhost:5173';
+const returnToApp = (res, status) => res.redirect(new URL('/?instagram=' + status, frontend).href);
+r.post('/logout', (req, res) => { endSession(res); res.json({ ok: true }); });
+
 r.get('/login', (req, res) => {
+  if (!IG_APP_ID || !IG_APP_SECRET || !IG_REDIRECT_URI) return returnToApp(res, 'unconfigured');
   const state = crypto.randomBytes(16).toString('hex');
-  res.cookie('oauth_state', state, { httpOnly: true, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
+  res.cookie('oauth_state', state, { httpOnly: true, sameSite: 'lax', secure: new URL(IG_REDIRECT_URI).protocol === 'https:', maxAge: 30 * 60 * 1000 });
   const url = new URL('https://www.instagram.com/oauth/authorize');
   url.search = new URLSearchParams({
     client_id: IG_APP_ID,
     redirect_uri: IG_REDIRECT_URI,
     response_type: 'code',
-    scope: 'instagram_business_basic,instagram_business_manage_insights,instagram_business_content_publish',
+    scope: 'instagram_business_basic,instagram_business_manage_insights,instagram_business_content_publish,instagram_business_manage_comments',
     state,
   });
   res.redirect(url.toString());
@@ -23,9 +29,9 @@ r.get('/login', (req, res) => {
 r.get('/callback', async (req, res) => {
   try {
     const { code, state, error } = req.query;
-    if (error) return res.status(400).send('Login cancelled: ' + error);
+    if (error) return returnToApp(res, 'cancelled');
     if (!code || !state || state !== req.cookies.oauth_state) {
-      return res.status(400).send(`Invalid state | url_state=${state} | cookie_state=${req.cookies.oauth_state || 'MISSING'}`);
+      return returnToApp(res, 'invalid-state');
     }
     res.clearCookie('oauth_state');
 
@@ -64,7 +70,7 @@ r.get('/callback', async (req, res) => {
     const igUserId = String(me.user_id ?? me.id);
 
     // 4. save (encrypted)
-    await pool.query(
+    const saved = await pool.query(
       `INSERT INTO app.users (ig_user_id, username, account_type, access_token_enc, token_expires_at)
        VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
        ON CONFLICT (ig_user_id) DO UPDATE SET
@@ -72,14 +78,17 @@ r.get('/callback', async (req, res) => {
          account_type = EXCLUDED.account_type,
          access_token_enc = EXCLUDED.access_token_enc,
          token_expires_at = EXCLUDED.token_expires_at,
-         updated_at = now()`,
+         updated_at = now() RETURNING id`,
       [igUserId, me.username, me.account_type, encrypt(access_token), expires_in]
     );
 
-    res.send(`Logged in as @${me.username}`);
+    const scopes = (shortJson.data?.[0] ?? shortJson).permissions;
+    const canPublish = (Array.isArray(scopes) ? scopes : String(scopes || '').split(',')).includes('instagram_business_content_publish');
+    startSession(res, saved.rows[0].id, canPublish);
+    returnToApp(res, 'connected');
   } catch (e) {
-    console.error(e);
-    res.status(500).send('Login failed: ' + e.message);
+    console.error('Instagram OAuth failed:', e.name);
+    returnToApp(res, 'failed');
   }
 });
 

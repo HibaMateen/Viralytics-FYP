@@ -1,23 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Upload, Clock, Trash2, RefreshCw, CheckCircle2, AlertCircle, Info } from 'lucide-react'
-import { uploadVideo } from './storage.js'
+import { uploadVideo, canUploadVideo } from './storage.js'
+import { api } from './provider.js'
+import { addDays, dateKey, pkTime, weekKey } from './analytics.js'
 
-const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 }
 const MAX_SIZE_MB = 300
 
-function toInputValue(date) {
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-function nextSlot(dayName, hour) {
-  const target = DAY_INDEX[dayName] ?? 5
-  const now = new Date()
-  const d = new Date(now)
-  d.setHours(hour, 0, 0, 0)
-  d.setDate(d.getDate() + ((target - now.getDay() + 7) % 7))
-  if (d <= now) d.setDate(d.getDate() + 7)
-  return d
+function nextSlot(day, window) {
+  const now = pkTime(Date.now())
+  let date = addDays(weekKey(dateKey()), day)
+  const time = 'T' + String(window * 6).padStart(2,'0') + ':00'
+  if (date + time <= now) date = addDays(date, 7)
+  return date + time
 }
 
 function probeVideo(file) {
@@ -35,7 +29,7 @@ function probeVideo(file) {
   })
 }
 
-export default function Composer() {
+export default function Composer({d,a}) {
   const [uploadState, setUploadState] = useState('idle')
   const [progress, setProgress] = useState(0)
   const [fileName, setFileName] = useState('')
@@ -44,6 +38,8 @@ export default function Composer() {
   const [caption, setCaption] = useState('')
   const [when, setWhen] = useState('')
   const [bestNote, setBestNote] = useState('')
+  const [confirmed, setConfirmed] = useState(false)
+  const enabled = d.account?.publishing && d.account?.active && canUploadVideo
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
   const [list, setList] = useState([])
@@ -51,11 +47,9 @@ export default function Composer() {
 
   async function loadList() {
     try {
-      const r = await fetch('/api/scheduled')
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'list failed')
-      setList(Array.isArray(d) ? d : [])
-    } catch { /* interval pe dobara try ho jayega */ }
+      const rows = await api('/api/scheduled')
+      setList(rows)
+    } catch (err) { setMsg({ type:'error', text:err.message }) }
   }
 
   useEffect(() => {
@@ -118,55 +112,35 @@ export default function Composer() {
     }
   }
 
-  async function applyBestTime() {
-    try {
-      const r = await fetch('/api/analytics/best-time')
-      const d = await r.json()
-      if (!r.ok || !Array.isArray(d) || !d.length) throw new Error('no data')
-      const reliable = d.find((x) => x.posts >= 2) || d[0]
-      setWhen(toInputValue(nextSlot(reliable.day, reliable.hour)))
-      setBestNote(`Best time set: ${reliable.day} ${reliable.hour}:00, based on ${reliable.posts} posts.`)
-    } catch {
-      setWhen(toInputValue(nextSlot('Friday', 11)))
-      setBestNote('Best time set: Friday 11:00 (default).')
-    }
+  function applyBestTime() {
+    const best = a.topSlots[0]
+    if (!best) return
+    setWhen(nextSlot(best.day, best.window))
+    setBestNote(best.group + ' PKT, based on ' + best.eligible + ' measured posts.')
   }
 
   async function schedule() {
-    if (!media || !when) return
+    if (!media || !when || !confirmed || !enabled) return
+    if (when <= pkTime(Date.now())) { setMsg({type:'error',text:'Choose a future PKT time.'}); return }
     setBusy(true)
     setMsg(null)
     try {
-      const r = await fetch('/api/schedule', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ media_url: media.url, caption, scheduled_at: new Date(when).toISOString() }),
-      })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'schedule failed')
-      setMsg({ type: 'ok', text: 'Scheduled. It will publish automatically at the chosen time.' })
-      setMedia(null); setCaption(''); setWhen(''); setBestNote(''); setWarn('')
+      await api('/api/schedule', 'POST', {media_url:media.url,caption,scheduled_at:new Date(when+'+05:00').toISOString(),confirm_publish:true})
+      setMsg({ type:'ok', text:'Reel scheduled for Instagram publishing.' })
+      setMedia(null); setCaption(''); setWhen(''); setBestNote(''); setWarn(''); setConfirmed(false)
       setUploadState('idle'); setFileName(''); setProgress(0)
       if (fileRef.current) fileRef.current.value = ''
       await loadList()
-    } catch (err) {
-      setMsg({ type: 'error', text: err.message })
-    }
-    setBusy(false)
+    } catch (err) { setMsg({ type:'error', text:err.message }) }
+    finally { setBusy(false) }
   }
 
   async function cancel(id) {
-    try {
-      const r = await fetch(`/api/scheduled/${id}`, { method: 'DELETE' })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'cancel failed')
-      await loadList()
-    } catch (err) {
-      setMsg({ type: 'error', text: err.message })
-    }
+    try { await api('/api/scheduled/'+id,'DELETE'); await loadList() }
+    catch (err) { setMsg({type:'error',text:err.message}) }
   }
 
-  const canSchedule = uploadState === 'done' && !!when && !busy
+  const canSchedule = enabled && confirmed && uploadState === 'done' && Boolean(when) && !busy
 
   return (
     <>
@@ -177,11 +151,12 @@ export default function Composer() {
         </div>
       </div>
 
+      {!enabled&&<div className="alert alert--warn">Publishing requires an active account with publishing permission and matching Cloudinary configuration.</div>}
       <div className="split">
         <div className="card">
           <input ref={fileRef} type="file" accept="video/mp4,video/quicktime,.mp4,.mov" onChange={onFile} style={{ display: 'none' }} />
           <div className="row">
-            <button className="btn btn--lime" onClick={() => fileRef.current && fileRef.current.click()}>
+            <button className="btn btn--lime" disabled={!enabled || busy || uploadState === 'uploading' || uploadState === 'checking'} onClick={() => fileRef.current && fileRef.current.click()}>
               <Upload size={16} /> Choose video
             </button>
             {fileName && <span className="filename">{fileName}</span>}
@@ -217,16 +192,16 @@ export default function Composer() {
           )}
 
           <div className="field">
-            <label className="field-label">Caption</label>
-            <textarea className="input" value={caption} onChange={(e) => setCaption(e.target.value)} rows={3}
+            <label className="field-label" htmlFor="reel-caption">Caption</label>
+            <textarea id="reel-caption" maxLength={2200} className="input" value={caption} onChange={(e) => setCaption(e.target.value)} rows={3}
               placeholder="Write a caption..." />
           </div>
 
           <div className="field">
-            <label className="field-label">Publish at</label>
+            <label className="field-label" htmlFor="reel-time">Publish at (PKT)</label>
             <div className="row">
-              <input className="input" style={{ width: 'auto' }} type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
-              <button className="btn btn--yellow" onClick={applyBestTime}>
+              <input className="input" style={{ width: 'auto' }} id="reel-time" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+              <button className="btn btn--yellow" disabled={!a.topSlots.length} onClick={applyBestTime}>
                 <Clock size={16} /> Use Best Time
               </button>
             </div>
@@ -239,6 +214,7 @@ export default function Composer() {
             </div>
           )}
 
+          <label className="row filters"><input type="checkbox" checked={confirmed} disabled={!enabled} onChange={e=>setConfirmed(e.target.checked)}/> I confirm this Reel may publish to Instagram.</label>
           <div style={{ marginTop: 18 }}>
             <button className="btn btn--purple" onClick={schedule} disabled={!canSchedule}>
               {busy ? 'Scheduling...' : 'Schedule Post'}
@@ -258,7 +234,7 @@ export default function Composer() {
             <div key={p.id} className="sched-item">
               <div>
                 <div className="sched-caption">{p.caption || '(no caption)'}</div>
-                <div className="hint">{new Date(p.scheduled_at).toLocaleString()}</div>
+                <div className="hint">{pkTime(p.scheduled_at).replace('T',' ') + ' PKT'}</div>
                 {p.status === 'failed' && p.error && <div className="sched-err">{p.error}</div>}
               </div>
               <div className="sched-side">

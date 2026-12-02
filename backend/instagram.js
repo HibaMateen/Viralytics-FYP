@@ -69,7 +69,7 @@ export async function fetchProfileToRaw(userId) {
   return ins.rows[0];
 }
 
-export async function stagePending() {
+export async function stagePending(userId = null) {
   const r = await pool.query(`
     INSERT INTO staging.profiles
       (snapshot_id, user_id, ig_user_id, username, display_name, account_type,
@@ -87,9 +87,10 @@ export async function stagePending() {
       (s.payload->>'media_count')::int,
       s.fetched_at
     FROM raw.ig_profile_snapshots s
-    WHERE s.payload->>'username' IS NOT NULL
+    WHERE ($1::bigint IS NULL OR s.user_id = $1)
+      AND s.payload->>'username' IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM staging.profiles p WHERE p.snapshot_id = s.id)
-    RETURNING snapshot_id`);
+    RETURNING snapshot_id`, [userId]);
   return r.rowCount;
 }
 
